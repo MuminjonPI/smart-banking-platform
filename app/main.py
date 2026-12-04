@@ -42,6 +42,7 @@ class AssetService:
     def _conn(self):
         c = sqlite3.connect(self.db_path)
         c.row_factory = sqlite3.Row
+        c.execute("PRAGMA foreign_keys = ON")
         return c
 
     def _init_db(self):
@@ -179,7 +180,7 @@ class AssetService:
             if new_status_e != cur_status and new_status_e not in ALLOWED_TRANSITIONS[cur_status]:
                 raise ValueError("Invalid status transition")
             conn.execute("UPDATE assets SET status=? WHERE id=?", (new_status_e.value, asset_id))
-            if new_status_e in [AssetStatus.LOST, AssetStatus.WRITTEN_OFF]:
+            if new_status_e != AssetStatus.ASSIGNED:
                 conn.execute("UPDATE assignments SET active=0, returned_at=? WHERE asset_id=? AND active=1", (datetime.utcnow().isoformat(), asset_id))
             self._log(conn, "STATUS_CHANGED", actor, asset_id, reason=reason, details=f"to={new_status}")
             refreshed = conn.execute("SELECT * FROM assets WHERE id=?", (asset_id,)).fetchone()
@@ -213,7 +214,11 @@ class AssetService:
             rows = conn.execute("SELECT id,purchase_date,expected_lifecycle_years FROM assets WHERE purchase_date IS NOT NULL AND expected_lifecycle_years IS NOT NULL").fetchall()
             this_year = date.today().year
             for r in rows:
-                if this_year - date.fromisoformat(r[1]).year >= r[2]:
+                try:
+                    purchase_year = date.fromisoformat(r[1]).year
+                except (TypeError, ValueError):
+                    continue
+                if this_year - purchase_year >= r[2]:
                     outdated.append(r[0])
             return {"by_status": by_status, "by_category": by_category, "outdated_asset_ids": outdated}
 
